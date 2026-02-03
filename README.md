@@ -12,12 +12,10 @@ This Reflection is designed to be:
 
 ---
 
-**Importants**
-`
- ================================ COMMA PROBLEM ============================
+# Importants
 
  The C preprocessor splits macro arguments on commas before it sees <>.
- So example  array<type, size> || map<string, int>  is always two tokens to the preprocessor.
+ So example  array<type, size> || map<string, int> is always two tokens to the preprocessor.
  No macro can shield this — it is a fundamental preprocessor limitation.
 
  Solution: FIELD_T(alias, name, full_type...)
@@ -29,9 +27,8 @@ This Reflection is designed to be:
  Examples:
    FIELD_T(ScoreMap,  scores,  std::map<std::string, int>)
    FIELD_T(Arr,      arr, std::array<float, 4>)
-   FIELD(int, hp)                          // single-param types: no alias needed
+   FIELD(int, hp)                // single-param types: no alias needed
 
-`
 
 ---
 
