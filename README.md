@@ -1,117 +1,72 @@
-﻿# 🗑️ Realtime C/C++ Garbage Collector
+﻿# 🗑️  C++ Compile-Time Static Reflection
 
-A lightweight, thread safe C/C++ garbage collector (GC)**.  
 
-The GC is designed to be:  
-- **Automatic** → cleanup followed by RAII principles and Global cleanup. 
-- **Safe** → with inbuit cyclic ref safe without weak_ptr.  
-- **Thread safe**.  
+This Reflection is designed to be:  
+- **Safe** → to detect unsafe property in compile time 
+
 
 ---
 
-- **Allocation APIs in C**  
-- `New_malloc` → like malloc().  
-- `New_calloc` → zero-initialized allocation like calloc().  
-- `New_array_` → for array.
-- `New` → single object.
+- **Reflection Macros**  
+- `FIELD(...) || FIELD_T(...)`  
 
 ---
 
-- **Allocation APIs in C++**  
-- `GC::Ptr<T> || GC::Ptr<T[]>` → A Global `Ptr class` for GC.  
-- `GC::New<T> || GC::New<T[]>` → Factory function(). 
-- `GC::VSharedPtr<T> || GC::VSharedPtr<T[]>` → similar to std::shared_ptr<> with build in cycle detection.
-- `GC::VMakeShared<T> || GC::VMakeShared<T[]>` → similar to std::make_shared<>.
-- `ref_count` → to count the current ref.
-- `Ref` → Cyclic ref safe(No need weak_ptr).
+**Importants**
+`
+ ================================ COMMA PROBLEM ============================
+
+ The C preprocessor splits macro arguments on commas before it sees <>.
+ So example  array<type, size> || map<string, int>  is always two tokens to the preprocessor.
+ No macro can shield this — it is a fundamental preprocessor limitation.
+
+ Solution: FIELD_T(alias, name, full_type...)
+   alias  = the using-name (first arg,  no commas)
+   name   = the field name (second arg, no commas)
+   ...    = the actual type (everything after — commas are fine here
+            because __VA_ARGS__ gobbles the rest)
+
+ Examples:
+   FIELD_T(ScoreMap,  scores,  std::map<std::string, int>)
+   FIELD_T(Arr,      arr, std::array<float, 4>)
+   FIELD(int, hp)                          // single-param types: no alias needed
+
+`
 
 ---
-
-**C - Example usage:**
-```c
-#include "gc/gc.h"
-#include <stdio.h>
-#include <stdlib.h>
-
-typedef struct Node {
-    int x;
-    float y;
-    struct Node* next;
-
-} Node;
-
-int main() {
-    {
-        Node* n1 = New_malloc(sizeof(Node));
-        Node* n2 = New_malloc(sizeof(Node));
-        // Create a cycle
-
-        n1->next = n2;
-        n2->next = n1;
-
-        printf("Cycle created:\n");
-        printf("  n1->next = %p\n", (void*)n1->next);
-        printf("  n2->next = %p\n", (void*)n2->next);
-
-        //// Break the cycle FIRST
-        n2->next = NULL;
-        n1->next = NULL;
-
-        // Debug: verify pointers are NULL
-        printf("After break:\n");
-        printf("  n1->next = %p (should be NULL)\n", (void*)n1->next);
-        printf("  n2->next = %p (should be NULL)\n", (void*)n2->next);
-
-    }
-
-    printf("Exiting\n");
-
-    return 0;
-}
-
-
-```
 
 **C++ - Example usage:**
 ```c
 
 
-#include "gc/gc.h"
-#include <iostream>
+#include "meta/reflection.hpp"
 
-struct Node {
-    int data;
-    GC::VSharedPtr<Node> next;
-
-    explicit Node(int d) : data(d) {
-        std::cout << "Node(" << data << ") created\n";
-    }
-
-    ~Node() {
-        std::cout << "Node(" << data << ") destroyed\n";
-    }
+struct Database{
+       FIELD_T(_ScoreMap, scores, std::map<std::string, int>)
+       FIELD(std::set<std::string>, tags)
+       FIELD_T(_RankNames, rank_names, std::multimap<int, std::string>)
+       FIELD(std::multiset<int>, duplicates)
+       FIELD_T(_Arrays, arrays, std::array<float, 4>)
 };
 
-int main() {
-    //  Basic cyclic dependency test
-    {
-        GC::VSharedPtr<Node> node1(new Node(40));
-        GC::VSharedPtr<Node> node2(new Node(50));
-        node1->next.Ref(node2);
-        node2->next.Ref(node1);
-        std::cout << "Node1 use_count: " << node1.ref_count() << "\n\n";
-        std::cout << "Node2 use_count: " << node2.ref_count() << "\n\n";
+class Player{
+public:
+       FIELD(int, hp)
+       FIELD(std::string, name)
+       FIELD(int*, ptr, nullptr)
+       FIELD(std::unique_ptr<Database>*, inv)
+       FIELD(std::shared_ptr<Database>, db)
+       FIELD(std::vector<Player*>, allies)
+       FIELD_T(_NestedVMV, nested, std::vector<std::map<std::string, std::vector<int>>>)
+};
 
-    }
+int main()
+{
+    Database database;
+    Player player;
+    player.hp = 40;
+  
     return 0;
 }
 
-
-
 ```
-
-**Importants**
-
-- `realloc()` → not supported , the C APIs are fully writtern in C++ RAII principles.  
-- `Warning!` → Do not mixed these APIs. 
-- `Optimization` → not mature yet.
