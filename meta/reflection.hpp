@@ -1,148 +1,155 @@
-﻿#pragma once
-/*
-        ============= reflection.hpp  —  MSVC / GCC / Clang  (C++17++) ==============
-
-           ================================ COMMA PROBLEM ============================
-
-           The C preprocessor splits macro arguments on commas before it sees <>.
-           So example  array<type, size> || map<string, int>  is always two tokens to the preprocessor.
-           No macro can shield this — it is a fundamental preprocessor limitation.
-          
-           Solution: FIELD_T(alias, name, full_type...)
-             alias  = the using-name (first arg,  no commas)
-             name   = the field name (second arg, no commas)
-             ...    = the actual type (everything after — commas are fine here
-                      because __VA_ARGS__ gobbles the rest)
-          
-           Examples:
-             FIELD_T(ScoreMap,  scores,  std::map<std::string, int>)
-             FIELD_T(Arr,      arr, std::array<float, 4>)
-             FIELD(int, hp)                          // single-param types: no alias needed
-
-           ===========================================================================
-*/
+﻿#ifndef REFLECTION_HPP
+#define REFLECTION_HPP
 
 #include <type_traits>
-#include <memory>
+#include <string_view>
+#include <iostream>
 #include <vector>
-#include <array>
 #include <string>
-#include <map>
-#include <unordered_map>
-#include <set>
-#include <unordered_set>
-#include <deque>
-#include <list>
-#include <forward_list>
-#include <cstddef>
+#include <memory>
 
-// =======================================================
-// C++17 ++ PORTABILITY SHIM
-// =======================================================
-template<typename T>
-struct remove_cvref {
-    using type = std::remove_cv_t<std::remove_reference_t<T>>;
-};
-template<typename T>
-using remove_cvref_t = typename remove_cvref<T>::type;
+#define RF_REMOVE(...) __VA_ARGS__
 
-// =======================================================
-// UNSAFE DETECTION
-// =======================================================
-template<typename T> constexpr bool is_raw_ptr_v = std::is_pointer_v<T>;
-template<typename T> constexpr bool is_ref_v = std::is_reference_v<T>;
-template<typename T> constexpr bool is_c_array_v = std::is_array_v<T>;
-template<typename T> constexpr bool is_unsafe_type_v = is_ref_v<T> || is_c_array_v<T>;
+namespace meta {
 
-// =======================================================
-// SAFE WRAPPER TRAIT
-// =======================================================
-template<typename T> struct is_safe_wrapper : std::false_type {};
+    enum class ReflectType { Struct, Class, Enum, Union, Global };
 
-// ownership
-template<typename T> struct is_safe_wrapper<std::unique_ptr<T>> : std::true_type {};
-template<typename T> struct is_safe_wrapper<std::shared_ptr<T>> : std::true_type {};
+    template<typename Class, typename T>
+    struct MemberInfo {
+        std::string_view name;
+        T Class::* ptr;
+        std::string_view type_name;
+    };
 
-// string
-template<>           struct is_safe_wrapper<std::string> : std::true_type {};
-template<typename C, typename T, typename A>
-struct is_safe_wrapper<std::basic_string<C, T, A>> : std::true_type {};
+    template<typename T>
+    struct GlobalMemberInfo {
+        std::string_view name;
+        T* ptr;
+        std::string_view type_name;
+    };
 
-// sequence
-template<typename T, typename A>
-struct is_safe_wrapper<std::vector<T, A>> : std::true_type {};
-template<typename T, size_t N>
-struct is_safe_wrapper<std::array<T, N>> : std::true_type {};
-template<typename T, typename A>
-struct is_safe_wrapper<std::deque<T, A>> : std::true_type {};
-template<typename T, typename A>
-struct is_safe_wrapper<std::list<T, A>> : std::true_type {};
-template<typename T, typename A>
-struct is_safe_wrapper<std::forward_list<T, A>> : std::true_type {};
+    struct GlobalScope {};
 
-// ordered associative
-template<typename K, typename V, typename C, typename A>
-struct is_safe_wrapper<std::map<K, V, C, A>> : std::true_type {};
-template<typename K, typename C, typename A>
-struct is_safe_wrapper<std::set<K, C, A>> : std::true_type {};
-template<typename K, typename V, typename C, typename A>
-struct is_safe_wrapper<std::multimap<K, V, C, A>> : std::true_type {};
-template<typename K, typename C, typename A>
-struct is_safe_wrapper<std::multiset<K, C, A>> : std::true_type {};
+    template<typename T> struct TypeInfo { static constexpr bool reflected = false; };
+    template<> struct TypeInfo<GlobalScope> {
+        static constexpr bool reflected = true;
+        static constexpr std::string_view name = "Global Namespace";
+        static constexpr ReflectType kind = ReflectType::Global;
+    };
 
-// unordered associative
-template<typename K, typename V, typename H, typename E, typename A>
-struct is_safe_wrapper<std::unordered_map<K, V, H, E, A>> : std::true_type {};
-template<typename K, typename H, typename E, typename A>
-struct is_safe_wrapper<std::unordered_set<K, H, E, A>> : std::true_type {};
-template<typename K, typename V, typename H, typename E, typename A>
-struct is_safe_wrapper<std::unordered_multimap<K, V, H, E, A>> : std::true_type {};
-template<typename K, typename H, typename E, typename A>
-struct is_safe_wrapper<std::unordered_multiset<K, H, E, A>> : std::true_type {};
+    namespace detail {
+        template<typename T>
+        struct Safety {
+            static consteval bool check() { return !std::is_pointer_v<T>; }
+            static consteval bool check(std::nullptr_t) { return true; }
+            template<typename U> static consteval bool check(std::initializer_list<U>) { return !std::is_pointer_v<T>; }
+            template<typename U> static consteval bool check(U&&) { return !std::is_pointer_v<T>; }
+        };
 
-// =======================================================
-// COMPILE-TIME CHECKS
-// =======================================================
-template<typename T>
-constexpr bool check_plain_field_v =
-!is_unsafe_type_v<T> || is_safe_wrapper<T>::value;
+        // --- Unlimited Search Logic ---
 
-template<typename T, typename Init>
-constexpr bool check_ptr_init_v =
-!std::is_pointer_v<T> ||
-std::is_same_v<remove_cvref_t<Init>, std::nullptr_t>;
+        // Check if a global exists at index I
+        template<int I>
+        auto get_g_exists(int) -> decltype(_rf_get_g((GlobalScope*)nullptr, std::integral_constant<int, I>{}), std::true_type{});
+        template<int I> auto get_g_exists(...) -> std::false_type;
 
-// =======================================================
-// FIELD  —  simple types (no comma in the type)
-// =======================================================
-#define FIELD2(type, name)                                               \
-    static_assert(check_plain_field_v<type>,                             \
-        "Memory-unsafe field type: " #type " " #name);                   \
-    static_assert(!std::is_pointer_v<type>,                              \
-        "Raw pointer must be explicitly initialized: " #name);           \
-    type name;
+        // Check if a member exists at index I for type T
+        template<typename T, int I>
+        auto get_m_exists(int) -> decltype(_rf_get_m((T*)nullptr, std::integral_constant<int, I>{}), std::true_type{});
+        template<typename T, int I> auto get_m_exists(...) -> std::false_type;
+    }
 
-#define FIELD3(type, name, init)                                         \
-    static_assert(check_plain_field_v<type>,                             \
-        "Memory-unsafe field type: " #type " " #name);                   \
-    static_assert(check_ptr_init_v<type, decltype(init)>,                \
-        "Raw pointer must be initialized with nullptr: " #name);         \
-    type name = init;
+    /**
+     * @brief The Unlimited Inspector
+     * Uses Tail-Call Template Recursion. It continues as long as discovery returns true.
+     */
+    template<typename T, int I = 0>
+    void inspect() {
+        using Info = TypeInfo<T>;
 
-#define EXPAND(x)                             x
-#define _GET_MACRO(_1, _2, _3, NAME, ...)     NAME
-#define FIELD(...)                            EXPAND(_GET_MACRO(__VA_ARGS__, FIELD3, FIELD2)(__VA_ARGS__))
+        // Stop if the base type isn't reflected
+        if constexpr (!Info::reflected && !std::is_same_v<T, GlobalScope>) return;
 
-// =======================================================
-// FIELD_T  —  types that contain commas (map, array, …)
-// =======================================================
-// Signature:  FIELD_T(alias, name, type_with_commas…)
-//   alias  → becomes a using-declaration inside the struct
-//   name   → the actual member name
-//   …      → the full type (commas land in __VA_ARGS__)
-//
-// We declare the alias first, then re-use plain FIELD with it.
+        if constexpr (I == 0) {
+            std::cout << "\n\033[1;32m[" << Info::name << "]\033[0m\n";
+            if constexpr (Info::kind == ReflectType::Enum) {
+                std::cout << "  Values: " << Info::enum_body << "\n";
+                return;
+            }
+        }
 
-#define FIELD_T(alias, name, ...)             \
-    using alias = __VA_ARGS__;                \
-    FIELD(alias, name)
+        if constexpr (std::is_same_v<T, GlobalScope>) {
+            if constexpr (decltype(detail::get_g_exists<I>(0))::value) {
+                auto m = _rf_get_g((GlobalScope*)nullptr, std::integral_constant<int, I>{});
+                std::cout << "  [Global] " << m.name << " (" << m.type_name << ")\n";
+                // Continue to next index only because we found one here
+                inspect<T, I + 1>();
+            }
+            // If not found, recursion stops here (End of Globals)
+        }
+        else {
+            if constexpr (decltype(detail::get_m_exists<T, I>(0))::value) {
+                auto m = _rf_get_m((T*)nullptr, std::integral_constant<int, I>{});
+                std::cout << "  [Member] " << m.name << " : " << m.type_name << "\n";
+                // Continue to next index only because we found one here
+                inspect<T, I + 1>();
+            }
+            // If not found, recursion stops here (End of Members)
+        }
+    }
+
+} // namespace reflection
+
+// ============================================================
+// IV. MACROS
+// ============================================================
+
+#define SET_GLOBAL_REFLECTION_ANCHOR static constexpr int _rf_global_anchor = __COUNTER__;
+
+#define RF_VALIDATE_SAFETY(Type, Name, ...) \
+    static_assert(meta::detail::Safety<RF_REMOVE Type>::check(__VA_ARGS__), \
+    "Safety Error: '" #Name "' must be initialized with 'nullptr' if it is a pointer.");
+
+#define REFLECTED_TYPE_HEAD(Tag, Kind, Name) \
+    Tag Name; \
+    template<> struct meta::TypeInfo<Name> { \
+        static constexpr bool reflected = true; \
+        static constexpr std::string_view name = #Name; \
+        static constexpr meta::ReflectType kind = meta::ReflectType::Kind; \
+        static constexpr std::string_view enum_body = ""; \
+    };
+
+#define VSTRUCT(Name) REFLECTED_TYPE_HEAD(struct, Struct, Name) struct Name { \
+    using self_type = Name; static constexpr int _rf_anchor = __COUNTER__;
+
+#define VCLASS(Name) REFLECTED_TYPE_HEAD(class, Class, Name) class Name { \
+    public: using self_type = Name; static constexpr int _rf_anchor = __COUNTER__;
+
+#define VUNION(Name) REFLECTED_TYPE_HEAD(union, Union, Name) union Name { \
+    using self_type = Name; static constexpr int _rf_anchor = __COUNTER__;
+
+#define FIELD(Type, Name, ...) \
+    RF_REMOVE Type Name __VA_OPT__(= __VA_ARGS__); \
+    RF_VALIDATE_SAFETY(Type, Name __VA_OPT__(, __VA_ARGS__)) \
+    friend auto _rf_get_m(self_type*, std::integral_constant<int, __COUNTER__ - _rf_anchor - 1>) { \
+        return meta::MemberInfo<self_type, RF_REMOVE Type>{ #Name, &self_type::Name, #Type }; \
+    }
+
+
+#define G_FIELD(Type, Name, ...) \
+    RF_REMOVE Type Name __VA_OPT__(= __VA_ARGS__); \
+    RF_VALIDATE_SAFETY(Type, Name __VA_OPT__(, __VA_ARGS__)) \
+    inline auto _rf_get_g(meta::GlobalScope*, std::integral_constant<int, __COUNTER__ - _rf_global_anchor - 1>) { \
+        return meta::GlobalMemberInfo<RF_REMOVE Type>{ #Name, &Name, #Type }; \
+    }
+
+#define VENUM(Name, ...) \
+    enum class Name { __VA_ARGS__ }; \
+    template<> struct meta::TypeInfo<Name> { \
+        static constexpr bool reflected = true; \
+        static constexpr std::string_view name = #Name; \
+        static constexpr meta::ReflectType kind = meta::ReflectType::Enum; \
+        static constexpr std::string_view enum_body = #__VA_ARGS__; \
+    };
+
+#endif

@@ -11,5 +11,14 @@ endif()
 
 project ("Static_Reflection")
 
+# Ensure C++20 is active
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+if(MSVC)
+    # /Zc:preprocessor enables __VA_OPT__
+    # /volatile:iso ensures standard-compliant volatile behavior (good for production)
+    add_compile_options(/Zc:preprocessor)
+endif()
+
 # Include sub-projects.
 add_subdirectory ("meta")
