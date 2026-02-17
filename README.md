@@ -8,60 +8,66 @@ This Reflection is designed to be:
 ---
 
 - **Reflection Macros**  
-- `FIELD(...) || FIELD_T(...)`  
+- `FIELD(...) || G_FIELD(...)`
+- `VCLASS() || VSTRUCT() || VUNION() || VENUM `
 
 ---
 
-# Importants
-
- The C preprocessor splits macro arguments on commas before it sees <>.
- So example  array<type, size> || map<string, int> is always two tokens to the preprocessor.
- No macro can shield this — it is a fundamental preprocessor limitation.
-
- Solution: FIELD_T(alias, name, full_type...)
-   alias  = the using-name (first arg,  no commas)
-   name   = the field name (second arg, no commas)
-   ...    = the actual type (everything after — commas are fine here
-            because __VA_ARGS__ gobbles the rest)
-
- Examples:
-   FIELD_T(ScoreMap,  scores,  std::map<std::string, int>)
-   FIELD_T(Arr,      arr, std::array<float, 4>)
-   FIELD(int, hp)                // single-param types: no alias needed
-
-
----
 
 **C++ - Example usage:**
 ```c
 
-
 #include "meta/reflection.hpp"
 
-struct Database{
-       FIELD_T(_ScoreMap, scores, std::map<std::string, int>)
-       FIELD(std::set<std::string>, tags)
-       FIELD_T(_RankNames, rank_names, std::multimap<int, std::string>)
-       FIELD(std::multiset<int>, duplicates)
-       FIELD_T(_Arrays, arrays, std::array<float, 4>)
-};
+SET_GLOBAL_REFLECTION_ANCHOR // compulsory for G_FIELD
 
-class Player{
+// 1. Reflected Global
+//G_FIELD((std::vector<std::string>), g_PlayerNames, { "Alice", "Bob" })
+//G_FIELD((int*), g_GlobalCounter, nullptr) // Must be nullptr
+
+// 2. Reflected Enum
+VENUM(Status,
+    Active,
+    Inactive,
+    Suspended
+)
+
+// 3. Reflected Class
+VCLASS(User)
+private:
+    FIELD((std::string), password, "1234")
 public:
-       FIELD(int, hp)
-       FIELD(std::string, name)
-       FIELD(int*, ptr, nullptr)
-       FIELD(std::unique_ptr<Database>*, inv)
-       FIELD(std::shared_ptr<Database>, db)
-       FIELD(std::vector<Player*>, allies)
-       FIELD_T(_NestedVMV, nested, std::vector<std::map<std::string, std::vector<int>>>)
+    User() {
+        std::cout << "User contructor\n";
+    }
+    ~User() {
+        std::cout << "User destructor\n";
+    }
+
+    FIELD((bool), isAdmin, false)
+    FIELD((std::vector<int>), scores, { 100, 200 })
+    FIELD((int), id, 101)
+    FIELD((int), id2)
+    FIELD((std::unique_ptr<int>), u)
+    FIELD((std::array<float, 3>), arr)
+    FIELD((std::string_view), username2)
+
+    FIELD((Status), account_status, Status::Active)
+    FIELD((float*), debug_ptr,nullptr) // Must be nullptr
+    FIELD((std::shared_ptr<User>), db)
+    FIELD((std::vector<User*>), allies2) // Allowed, but no pointer validation (raw pointers in containers are not validated)
+
+    
 };
 
-int main()
-{
-    Database database;
-    Player player;
-    player.hp = 40;
+VUNION(VariantData)
+    FIELD((int), iVal)
+    FIELD((float), fVal)
+    FIELD((long), lVal, 0L)
+};
+
+int main() {
+    meta::inspect<User>();
   
     return 0;
 }
